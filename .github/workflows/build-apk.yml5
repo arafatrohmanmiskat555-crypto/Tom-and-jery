@@ -1,0 +1,143 @@
+name: Build MISKAT WIRE APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Live published MISKAT WIRE URL'
+        required: true
+        default: 'https://ais-pre-i554vvxtxnpuiq4exnal2i-243572886018.asia-east1.run.app'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+          yes | sdkmanager --licenses || true
+
+      - name: Install app dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web assets
+        run: npm run build
+
+      - name: Inject live server URL
+        env:
+          SERVER_URL: ${{ github.event.inputs.server_url }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const cfg = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
+            const url = (process.env.SERVER_URL || '').trim().replace(/\/+$/, '');
+
+            if (!/^https?:\/\//.test(url)) {
+              throw new Error('Invalid server URL');
+            }
+
+            cfg.server = {
+              ...cfg.server,
+              url,
+              androidScheme: 'https',
+              cleartext: url.startsWith('http://'),
+              allowNavigation: ['*']
+            };
+
+            fs.writeFileSync('capacitor.config.json', JSON.stringify(cfg, null, 2));
+            console.log('Configured server URL:', url);
+          "
+
+      - name: Install Capacitor packages
+        run: |
+          npm install --legacy-peer-deps --no-save \
+            @capacitor/core@6 \
+            @capacitor/cli@6 \
+            @capacitor/android@6 \
+            @capacitor/app@6 \
+            @capacitor/push-notifications@6
+
+          rm -rf android
+          npx cap add android
+
+      - name: Copy Google Services JSON
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "Firebase configuration copied"
+          else
+            echo "Firebase configuration not provided"
+          fi
+
+      - name: Patch Android native features
+        run: node apk-build/patch-android.mjs
+
+      - name: Copy Android launcher icons
+        run: |
+          if [ -d apk-build/android-icons ]; then
+            cp -rf apk-build/android-icons/* android/app/src/main/res/
+          elif [ -f public/pwa-512x512.png ]; then
+            for dir in \
+              android/app/src/main/res/mipmap-mdpi \
+              android/app/src/main/res/mipmap-hdpi \
+              android/app/src/main/res/mipmap-xhdpi \
+              android/app/src/main/res/mipmap-xxhdpi \
+              android/app/src/main/res/mipmap-xxxhdpi
+            do
+              mkdir -p "$dir"
+              cp public/pwa-512x512.png "$dir/ic_launcher.png"
+              cp public/pwa-512x512.png "$dir/ic_launcher_round.png"
+            done
+          fi
+
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: |
+          mkdir -p apk-out
+          cp android/app/build/outputs/apk/debug/app-debug.apk \
+            apk-out/MISKAT-WIRE.apk
+          ls -lh apk-out/MISKAT-WIRE.apk
+
+      - name: Upload MISKAT WIRE APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MISKAT-WIRE-APK
+          path: apk-out/MISKAT-WIRE.apk
+          retention-days: 30
