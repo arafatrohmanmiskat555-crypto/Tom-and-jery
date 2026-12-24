@@ -76,7 +76,7 @@ jobs:
 
       - name: Install Capacitor CLI, Android, App & Push plugins
         run: |
-          npm install --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6 @capacitor/push-notifications@6
+          npm install --legacy-peer-deps --no-save @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/app@6 @capacitor/push-notifications@6
           rm -rf android
           npx cap add android
 
@@ -86,7 +86,7 @@ jobs:
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-            echo "Saved android/app/google-services.json (FCM enabled)"
+            echo "Saved android/app/google-services.json"
           else
             echo "No GOOGLE_SERVICES_JSON secret set (skipping optional FCM config)"
           fi
@@ -108,7 +108,9 @@ jobs:
           fi
 
       - name: Sync Capacitor Android project
-        run: npx cap sync android
+        run: |
+          npx cap sync android
+          echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
 
       - name: Build Android APK
         working-directory: android

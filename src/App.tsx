@@ -1526,8 +1526,11 @@ export default function App() {
     if (!token || !currentUserId) return;
     let dispose: (() => void) | undefined;
     let cancelled = false;
-    void initNativeAndroidPush(token, ({ peerId, groupId }) => {
-      if (groupId) {
+    void initNativeAndroidPush(token, ({ peerId, groupId, callId }) => {
+      if (callId) {
+        setActiveTab('calls');
+        refreshActiveThreadRef.current();
+      } else if (groupId) {
         const grp = groupsRef.current.find((g) => g.id === groupId);
         if (grp) openGroupConversation(grp);
       } else if (peerId) {

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Archive,
   ArrowLeft,
@@ -323,10 +324,39 @@ export function ChatPane({
   const lastTypingEmitRef = useRef<number>(0);
   const [renderLimit, setRenderLimit] = useState<number>(80);
   const [reactionBarMsgId, setReactionBarMsgId] = useState<string | null>(null);
+  const [reactionBarAnchor, setReactionBarAnchor] = useState<{
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+    isMine: boolean;
+  } | null>(null);
   const [reactionEmojiPickerMsgId, setReactionEmojiPickerMsgId] = useState<string | null>(null);
   const [reactionDetailsMsgId, setReactionDetailsMsgId] = useState<string | null>(null);
   const [reactionDetailsFilter, setReactionDetailsFilter] = useState<string>('ALL');
   const [mediaPreviewOpen, setMediaPreviewOpen] = useState(false);
+
+  const openReactionBar = (msgId: string, anchorEl: HTMLElement | null, isMineMsg: boolean) => {
+    const rect = anchorEl?.getBoundingClientRect();
+    setReactionBarMsgId(msgId);
+    if (rect) {
+      setReactionBarAnchor({
+        top: rect.top,
+        bottom: rect.bottom,
+        left: rect.left,
+        right: rect.right,
+        isMine: isMineMsg,
+      });
+    } else {
+      setReactionBarAnchor({
+        top: Math.round(window.innerHeight * 0.4),
+        bottom: Math.round(window.innerHeight * 0.45),
+        left: isMineMsg ? Math.round(window.innerWidth * 0.25) : 16,
+        right: isMineMsg ? window.innerWidth - 16 : Math.round(window.innerWidth * 0.75),
+        isMine: isMineMsg,
+      });
+    }
+  };
 
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1824,8 +1854,14 @@ export function ChatPane({
             return (
               <div
                 key={msg.id}
-                style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 68px' }}
+                style={
+                  reactionBarMsgId === msg.id
+                    ? { zIndex: 30, position: 'relative' }
+                    : { contentVisibility: 'auto', containIntrinsicSize: 'auto 68px' }
+                }
                 onPointerDown={(e) => {
+                  const rowEl = e.currentTarget as HTMLElement;
+                  const bubbleEl = (rowEl.querySelector('[data-msg-bubble="1"]') as HTMLElement) || rowEl;
                   swipeStartXRef.current = e.clientX;
                   swipeStartYRef.current = e.clientY;
                   if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
@@ -1836,7 +1872,7 @@ export function ChatPane({
                       } catch {
                         // Ignore unsupported vibrate
                       }
-                      setReactionBarMsgId(msg.id);
+                      openReactionBar(msg.id, bubbleEl, isMine);
                     }
                   }, 420);
                 }}
@@ -1891,7 +1927,9 @@ export function ChatPane({
                 onContextMenu={(e) => {
                   if (msg.deletedForEveryone) return;
                   e.preventDefault();
-                  setReactionBarMsgId(msg.id);
+                  const rowEl = e.currentTarget as HTMLElement;
+                  const bubbleEl = (rowEl.querySelector('[data-msg-bubble="1"]') as HTMLElement) || rowEl;
+                  openReactionBar(msg.id, bubbleEl, isMine);
                 }}
                 className={`relative group w-full max-w-full min-w-0 flex items-end gap-1.5 select-none sm:select-text ${
                   isMine ? 'justify-end' : 'justify-start'
@@ -1935,7 +1973,10 @@ export function ChatPane({
                 )}
 
                 <div
-                  className={`relative max-w-[84%] sm:max-w-[68%] min-w-0 rounded-2xl transition-transform duration-150 ${slideClass} ${
+                  data-msg-bubble="1"
+                  className={`relative max-w-[84%] sm:max-w-[68%] min-w-0 rounded-2xl transition-all duration-150 ${slideClass} ${
+                    reactionBarMsgId === msg.id ? 'ring-2 ring-violet-400/80 shadow-xl' : ''
+                  } ${
                     !msg.attachment?.isVoiceNote &&
                     (msg.attachment?.kind === 'image' || msg.attachment?.kind === 'video')
                       ? 'p-1.5'
@@ -1948,129 +1989,7 @@ export function ChatPane({
                       : 'bg-[#171a33] text-slate-100 shadow-[0_1px_6px_rgba(0,0,0,0.35)] rounded-tl-[4px]'
                   }`}
                 >
-                  {/* Floating WhatsApp Quick Reaction Pill + Action Bar (long-press mobile & right-click desktop) */}
-                  {reactionBarMsgId === msg.id && (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      style={{ maxWidth: 'calc(100vw - 24px)' }}
-                      className={`absolute -top-[88px] ${
-                        isMine ? 'right-0' : 'left-0'
-                      } z-40 flex flex-col ${isMine ? 'items-end' : 'items-start'} gap-1.5 select-none`}
-                    >
-                      {!msg.deletedForEveryone && (
-                        <div className="flex items-center gap-0.5 sm:gap-1 px-2.5 py-1.5 rounded-full bg-[#1f242c]/98 border border-white/10 shadow-[0_8px_28px_rgba(0,0,0,0.6)] backdrop-blur-md">
-                          {QUICK_REACTIONS.map((em) => {
-                            const selected = Boolean(msg.reactions?.[em]?.includes(currentUser.id));
-                            return (
-                              <button
-                                key={em}
-                                type="button"
-                                onClick={() => toggleReaction(msg.id, em)}
-                                aria-label={`React ${em}`}
-                                className={`w-9 h-9 rounded-full flex items-center justify-center text-[22px] leading-none transition-transform active:scale-90 hover:scale-120 cursor-pointer ${
-                                  selected ? 'bg-white/18 ring-1 ring-emerald-400/70' : 'hover:bg-white/10'
-                                }`}
-                              >
-                                {em}
-                              </button>
-                            );
-                          })}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setReactionBarMsgId(null);
-                              setReactionEmojiPickerMsgId(msg.id);
-                            }}
-                            aria-label="More reactions"
-                            title="More emojis"
-                            className="w-8 h-8 ml-0.5 rounded-full bg-white/12 hover:bg-white/22 text-slate-200 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                          >
-                            <Plus className="w-4.5 h-4.5" />
-                          </button>
-                        </div>
-                      )}
-                      <div className="flex items-center gap-1 px-2 py-1 rounded-xl bg-white dark:bg-[#233138] border border-slate-200 dark:border-slate-700 shadow-xl text-slate-700 dark:text-slate-100 text-xs">
-                        {!msg.deletedForEveryone && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setReplyTarget(msg);
-                                setReactionBarMsgId(null);
-                                window.setTimeout(() => textareaRef.current?.focus(), 40);
-                              }}
-                              title="Reply"
-                              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-                            >
-                              <Reply className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard?.writeText(msg.text || '');
-                                setReactionBarMsgId(null);
-                              }}
-                              title="Copy"
-                              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-                            >
-                              <Copy className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setForwardMessages([msg]);
-                                setReactionBarMsgId(null);
-                              }}
-                              title="Forward"
-                              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-                            >
-                              <Forward className="w-4 h-4" />
-                            </button>
-                            {isMine && msg.text && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingMsg(msg);
-                                  setDraft(msg.text);
-                                  setReactionBarMsgId(null);
-                                }}
-                                title="Edit"
-                                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-                              >
-                                <Edit3 className="w-4 h-4" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await apiRequest(`/api/messages/${msg.id}/star`, {
-                                  method: 'POST',
-                                  token,
-                                });
-                                setReactionBarMsgId(null);
-                                onMessagesMutated();
-                              }}
-                              title="Star"
-                              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-                            >
-                              <Star className="w-4 h-4" />
-                            </button>
-                          </>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDeletePromptMsgs([msg]);
-                            setReactionBarMsgId(null);
-                          }}
-                          title="Delete"
-                          className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  {/* Reaction Bar moved to viewport-level React Portal (immune to contentVisibility / overflow clipping!) */}
 
                   {/* Group Sender Label */}
                   {group && !isMine && (
@@ -2415,7 +2334,12 @@ export function ChatPane({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setReactionBarMsgId((cur) => (cur === msg.id ? null : msg.id));
+                                if (reactionBarMsgId === msg.id) {
+                                  setReactionBarMsgId(null);
+                                } else {
+                                  const bubbleEl = (e.currentTarget.closest('[data-msg-bubble="1"]') as HTMLElement) || e.currentTarget;
+                                  openReactionBar(msg.id, bubbleEl, isMine);
+                                }
                               }}
                               title="React"
                               className="p-0.5 rounded hover:bg-black/10 cursor-pointer"
@@ -3589,6 +3513,178 @@ export function ChatPane({
           </div>
         );
       })()}
+      {/* Portalized Viewport-Clamped Floating Reaction Bar (NEVER clipped by bubbles, scroll, or content-visibility!) */}
+      {typeof document !== 'undefined' &&
+        reactionBarMsgId &&
+        (() => {
+          const activeMsg = messages.find((m) => m.id === reactionBarMsgId);
+          if (!activeMsg) return null;
+          const activeIsMine = activeMsg.senderId === currentUser.id;
+          const vw = typeof window !== 'undefined' ? window.innerWidth : 360;
+          const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
+          const estimatedBarWidth = Math.min(324, vw - 24);
+          const anchorTop = reactionBarAnchor?.top ?? vh * 0.4;
+          const anchorBottom = reactionBarAnchor?.bottom ?? vh * 0.45;
+          const anchorLeft = reactionBarAnchor?.left ?? 16;
+          const anchorRight = reactionBarAnchor?.right ?? vw - 16;
+          const showBelow = anchorTop < 176;
+          const topPx = showBelow
+            ? Math.min(vh - 140, Math.max(70, anchorBottom + 10))
+            : Math.max(68, anchorTop - 106);
+          const rawLeft = activeIsMine ? anchorRight - estimatedBarWidth : anchorLeft;
+          const leftPx = Math.max(12, Math.min(rawLeft, vw - estimatedBarWidth - 12));
+
+          return createPortal(
+            <div
+              onClick={() => setReactionBarMsgId(null)}
+              className="fixed inset-0 z-[9980] bg-black/30 backdrop-blur-[1px]"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{
+                  position: 'fixed',
+                  top: `${topPx}px`,
+                  left: `${leftPx}px`,
+                  maxWidth: 'calc(100vw - 24px)',
+                  zIndex: 9990,
+                }}
+                className={`flex flex-col ${activeIsMine ? 'items-end' : 'items-start'} gap-2 select-none`}
+              >
+                {!activeMsg.deletedForEveryone && (
+                  <div className="flex items-center gap-0.5 sm:gap-1 px-2.5 py-1.5 rounded-full bg-[#1e232b] border border-white/15 shadow-[0_12px_36px_rgba(0,0,0,0.75)]">
+                    {QUICK_REACTIONS.map((em) => {
+                      const selected = Boolean(activeMsg.reactions?.[em]?.includes(currentUser.id));
+                      return (
+                        <button
+                          key={em}
+                          type="button"
+                          onClick={() => void toggleReaction(activeMsg.id, em)}
+                          aria-label={`React ${em}`}
+                          className={`w-10 h-10 rounded-full flex items-center justify-center text-[24px] leading-none transition-transform active:scale-90 hover:scale-120 cursor-pointer shrink-0 ${
+                            selected
+                              ? 'bg-emerald-500/25 ring-2 ring-emerald-400'
+                              : 'hover:bg-white/12'
+                          }`}
+                        >
+                          {em}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReactionBarMsgId(null);
+                        setReactionEmojiPickerMsgId(activeMsg.id);
+                      }}
+                      aria-label="More reactions"
+                      title="More emojis"
+                      className="w-9 h-9 ml-0.5 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-5 h-5" />
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-1 px-2.5 py-1.5 rounded-2xl bg-[#1a1f2e] border border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.7)] text-slate-100">
+                  {!activeMsg.deletedForEveryone && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplyTarget(activeMsg);
+                          setReactionBarMsgId(null);
+                          window.setTimeout(() => textareaRef.current?.focus(), 40);
+                        }}
+                        title="Reply"
+                        aria-label="Reply"
+                        className="p-2 rounded-xl hover:bg-white/12 cursor-pointer"
+                      >
+                        <Reply className="w-4.5 h-4.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(activeMsg.text || '');
+                          setReactionBarMsgId(null);
+                        }}
+                        title="Copy"
+                        aria-label="Copy"
+                        className="p-2 rounded-xl hover:bg-white/12 cursor-pointer"
+                      >
+                        <Copy className="w-4.5 h-4.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForwardMessages([activeMsg]);
+                          setReactionBarMsgId(null);
+                        }}
+                        title="Forward"
+                        aria-label="Forward"
+                        className="p-2 rounded-xl hover:bg-white/12 cursor-pointer"
+                      >
+                        <Forward className="w-4.5 h-4.5" />
+                      </button>
+                      {activeIsMine && activeMsg.text && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMsg(activeMsg);
+                            setDraft(activeMsg.text);
+                            setReactionBarMsgId(null);
+                          }}
+                          title="Edit"
+                          aria-label="Edit"
+                          className="p-2 rounded-xl hover:bg-white/12 cursor-pointer"
+                        >
+                          <Edit3 className="w-4.5 h-4.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiRequest(`/api/messages/${activeMsg.id}/star`, {
+                            method: 'POST',
+                            token,
+                          });
+                          setReactionBarMsgId(null);
+                          onMessagesMutated();
+                        }}
+                        title="Star"
+                        aria-label="Star"
+                        className="p-2 rounded-xl hover:bg-white/12 cursor-pointer"
+                      >
+                        <Star className="w-4.5 h-4.5" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeletePromptMsgs([activeMsg]);
+                      setReactionBarMsgId(null);
+                    }}
+                    title="Delete"
+                    aria-label="Delete"
+                    className="p-2 rounded-xl text-red-400 hover:bg-red-500/20 cursor-pointer"
+                  >
+                    <Trash2 className="w-4.5 h-4.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReactionBarMsgId(null)}
+                    title="Close"
+                    aria-label="Close reaction bar"
+                    className="p-2 rounded-xl text-slate-300 hover:bg-white/12 cursor-pointer"
+                  >
+                    <X className="w-4.5 h-4.5" />
+                  </button>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          );
+        })()}
     </div>
   );
 }

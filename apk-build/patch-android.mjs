@@ -127,6 +127,7 @@ public class MainActivity extends BridgeActivity {
         try {
             if (this.bridge != null && this.bridge.getWebView() != null) {
                 WebView webView = this.bridge.getWebView();
+                webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
                 webView.addJavascriptInterface(new MiskatNativeBridge(), "MiskatNative");
             }
         } catch (Exception ignored) {
@@ -265,26 +266,36 @@ fs.mkdirSync(pkgDir, { recursive: true });
 fs.writeFileSync(mainActivityPath, mainActivitySource, 'utf8');
 console.log('Updated MainActivity.java with channels, auto-PiP, lock-screen wake & MiskatNative bridge');
 
-// 4. Conditionally apply Google Services plugin only if google-services.json exists
+// 4. Conditionally apply Google Services plugin only if google-services.json exists AND is valid JSON
+let hasValidGoogleServices = false;
 if (fs.existsSync(googleServicesPath)) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(googleServicesPath, 'utf8'));
+    hasValidGoogleServices = Boolean(parsed && parsed.project_info && Array.isArray(parsed.client));
+  } catch {
+    console.warn('google-services.json is not valid JSON; skipping Google Services plugin so APK still builds.');
+  }
+}
+
+if (hasValidGoogleServices) {
   if (fs.existsSync(rootGradlePath)) {
     let rootGradle = fs.readFileSync(rootGradlePath, 'utf8');
     if (!rootGradle.includes('com.google.gms:google-services')) {
       rootGradle = rootGradle.replace(
         /dependencies\s*\{/,
-        'dependencies {\n        classpath \'com.google.gms:google-services:4.4.2\'',
+        "dependencies {\n        classpath 'com.google.gms:google-services:4.4.2'",
       );
       fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
     }
   }
   if (fs.existsSync(appGradlePath)) {
     let appGradle = fs.readFileSync(appGradlePath, 'utf8');
-    if (!appGradle.includes("com.google.gms.google-services")) {
+    if (!appGradle.includes('com.google.gms.google-services')) {
       appGradle += "\napply plugin: 'com.google.gms.google-services'\n";
       fs.writeFileSync(appGradlePath, appGradle, 'utf8');
     }
   }
   console.log('Enabled Google Services Gradle plugin (FCM active)');
 } else {
-  console.log('No google-services.json found; skipping Google Services plugin so build stays green');
+  console.log('No valid google-services.json found; skipping Google Services plugin so build stays green');
 }
